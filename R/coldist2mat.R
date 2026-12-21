@@ -24,38 +24,26 @@
 #'  Behavioral Ecology, ary017 \doi{10.1093/beheco/ary017}
 
 coldist2mat <- function(coldistres) {
-  cdrep <- as.matrix(rbind(coldistres[, c(1, 2, 3)], coldistres[, c(2, 1, 3)]))
+  uniquepatches <- unique(c(coldistres[[1]], coldistres[[2]]))
+  rows <- match(coldistres[[1]], uniquepatches)
+  cols <- match(coldistres[[2]], uniquepatches)
 
-  uniquepatches <- unique(c(coldistres[, 1], coldistres[, 2]))
+  as_matrix <- function(column) {
+    out <- matrix(NA_real_,
+      nrow = length(uniquepatches), ncol = length(uniquepatches),
+      dimnames = list(uniquepatches, uniquepatches)
+    )
+    out[cbind(rows, cols)] <- coldistres[[column]]
+    out[cbind(cols, rows)] <- coldistres[[column]]
+    diag(out) <- 0
+    out
+  }
 
-  dSM <- matrix(nrow = length(uniquepatches), ncol = length(uniquepatches))
-
-  rownames(dSM) <- uniquepatches
-  colnames(dSM) <- uniquepatches
-
-  dSM[cdrep[, 1:2]] <- cdrep[, 3]
-  dSM[cdrep[, 2:1]] <- cdrep[, 3]
-
-  class(dSM) <- "numeric"
-  # dSM[is.na(dSM)] <- 0
-  diag(dSM) <- 0
-
-  res <- list(dS = dSM)
+  res <- list(dS = as_matrix("dS"))
 
   if ("dL" %in% colnames(coldistres)) {
-    cdrepL <- as.matrix(rbind(coldistres[, c(1, 2, 4)], coldistres[, c(2, 1, 4)]))
-
-    dLM <- matrix(nrow = length(uniquepatches), ncol = length(uniquepatches))
-    rownames(dLM) <- uniquepatches
-    colnames(dLM) <- uniquepatches
-
-    dLM[cdrepL[, 1:2]] <- cdrepL[, 3]
-    dLM[cdrepL[, 2:1]] <- cdrepL[, 3]
-
-    class(dLM) <- "numeric"
-    dLM[is.na(dLM)] <- 0
-
-    res$dL <- dLM
+    res$dL <- as_matrix("dL")
+    res$dL[is.na(res$dL)] <- 0
   }
 
   res

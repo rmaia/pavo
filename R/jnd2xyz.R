@@ -1,7 +1,10 @@
 #' Convert JND distances into perceptually-corrected Cartesian coordinates
 #'
 #' Converts a [coldist()] output into Cartesian coordinates that are
-#' perceptually-corrected (i.e. noise-weighted Euclidean distances)
+#' perceptually-corrected (i.e. noise-weighted Euclidean distances).
+#' Chromatic coordinates for di-, tri-, and tetrachromatic models are calculated
+#' with [stats::cmdscale()]. If the distances are not Euclidean, this gives the
+#' best-fitting lower-dimensional approximation rather than an exact embedding.
 #'
 #' @param coldistres (required) the output from a [coldist()] call.
 #' @param center logical indicating if the data should be centered on its centroid
@@ -45,7 +48,7 @@
 #' jnd2xyz(cd.flowers)
 #' @author Rafael Maia \email{rm72@@zips.uakron.edu}
 #'
-#' @importFrom stats dist
+#' @importFrom stats cmdscale
 #'
 #' @export
 #'
@@ -58,230 +61,96 @@
 jnd2xyz <- function(coldistres, center = TRUE, rotate = TRUE,
                     rotcenter = c("mean", "achro"), ref1 = "l", ref2 = "u",
                     axis1, axis2) {
-  # Accessory functions
-  pos2 <- function(d12, d13, d23) {
-    x3 <- d13
+  ncone <- as.numeric(attr(coldistres, "ncone"))
+  ndim <- ncone - 1
 
-    if (d23 >= d12 + d13) {
-      x3 <- x3 * -1
-    }
-
-    x3
-  }
-
-  # Accessory functions
-  pos3 <- function(d12, d13, d23) {
-    x3 <- (d13^2 - d23^2 + d12^2) / (2 * d12)
-    y3 <- rep(0, 2)
-    y3sq <- d13^2 - x3^2
-    if (y3sq > 0) {
-      y3 <- sqrt(y3sq) * c(1, -1)
-    }
-
-    matrix(c(rep(x3, 2), y3), ncol = 2, dimnames = list(NULL, c("x", "y")))
-  }
-
-  pos4 <- function(d12, d14, d24, d34) {
-    x4 <- (d14^2 - d24^2 + d12^2) / (2 * d12)
-    y4 <- ((d14^2 - d34^2 + thirdpointxy["y"]^2 + thirdpointxy["x"]^2) / (2 * thirdpointxy["y"])) -
-      (x4 * (thirdpointxy["x"] / thirdpointxy["y"]))
-    z4 <- rep(0, 2)
-    z4sq <- d14^2 - x4^2 - y4^2
-    if (z4sq > 0) {
-      z4 <- sqrt(z4sq) * c(1, -1)
-    }
-    matrix(c(rep(x4, 2), rep(y4, 2), z4), ncol = 3, dimnames = list(NULL, c("x", "y", "z")))
-  }
-
-  ncone <- attr(coldistres, "ncone")
-
-  if (as.numeric(ncone) < 2 || as.numeric(ncone) > 4) {
+  if (ncone < 2 || ncone > 4) {
     stop("only methods for di-, tri- and tetrachromatic models are implemented so far", call. = FALSE)
   }
 
   references <- attr(coldistres, "resref")
-  references <- references[intersect(
-    grep("jnd2xyzrrf", references$patch1, invert = TRUE, fixed = TRUE),
-    grep("jnd2xyzrrf", references$patch2, fixed = TRUE)
-  ), ]
+  references <- references[
+    !grepl("jnd2xyzrrf", references$patch1, fixed = TRUE) &
+      grepl("jnd2xyzrrf", references$patch2, fixed = TRUE), , drop = FALSE
+  ]
 
-  # Strip 'lum' column if it's all NA
+  # Subsetting a data frame drops custom attributes, so strip dL from both.
   if (all(is.na(coldistres$dL))) {
-    coldistres <- coldistres[, names(coldistres) != "dL"]
+    coldistres <- coldistres[names(coldistres) != "dL"]
+    references <- references[names(references) != "dL"]
   }
 
-  combined <- rbind(coldistres, references)
+  colmat <- coldist2mat(rbind(coldistres, references))
+  cdmat <- colmat$dS
+  ptnames <- rownames(cdmat)
+  isref <- grepl("jnd2xyzrrf", ptnames, fixed = TRUE)
+  anchors <- seq_len(ncone)
 
-  colmat <- coldist2mat(combined)
+  if (sum(!isref) <= ndim) {
+    stop("not enough samples to embed the distances with cmdscale()", call. = FALSE)
+  }
 
-  cdmat <- colmat[["dS"]]
+  fit <- suppressWarnings(cmdscale(cdmat[!isref, !isref], k = ndim))
+  if (ncol(fit) < ndim) {
+    stop("distances cannot be embedded in ", ndim, " dimensions", call. = FALSE)
+  }
 
-  coords <- matrix(NA,
-    nrow = nrow(cdmat), ncol = as.numeric(ncone) - 1,
-    dimnames = list(row.names(cdmat), c("x", "y", "z")[seq(as.numeric(ncone) - 1)])
+  # Use the first ncone samples as anchors. Expressing everything relative to
+  # the first anchor lets samples and references share one coordinate system.
+  origin <- fit[anchors[1], ]
+  delta <- sweep(fit[anchors[-1], , drop = FALSE], 2, origin, "-")
+  refdist <- cdmat[isref, anchors, drop = FALSE]
+  rhs <- sweep(
+    refdist[, 1]^2 - refdist[, -1, drop = FALSE]^2,
+    2, rowSums(delta^2), "+"
   )
+  refcoords <- t(qr.coef(qr(2 * delta), t(rhs)))
+  refcoords[is.na(refcoords)] <- 0
 
-  ptnames <- rownames(coords)
+  coords <- matrix(NA_real_, nrow(cdmat), ndim,
+    dimnames = list(ptnames, c("x", "y", "z")[seq_len(ndim)])
+  )
+  coords[!isref, ] <- sweep(fit, 2, origin, "-")
+  coords[isref, ] <- refcoords
 
-  if (ncone == "2") {
-    # 2 cones, only 1 dimension
-
-    # first point
-    coords[ptnames[1], ] <- 0
-
-    # second point
-    coords[ptnames[2], ] <- cdmat[ptnames[1], ptnames[2]]
-
-    # subsequent points
-    coords[c(ptnames[-(1:2)]), ] <- do.call(rbind, lapply(ptnames[-(1:2)], function(x) {
-      pos2(
-        cdmat[ptnames[1], ptnames[2]],
-        cdmat[ptnames[1], x],
-        cdmat[ptnames[2], x]
-      )
-    }))
-  }
-
-  if (ncone == "3") {
-    # first point
-    coords[ptnames[1], ] <- c(0, 0)
-
-    # second point
-    coords[ptnames[2], ] <- c(cdmat[ptnames[1], ptnames[2]], 0)
-
-    # third point
-    coords[ptnames[3], ] <- pos3(
-      cdmat[ptnames[1], ptnames[2]],
-      cdmat[ptnames[1], ptnames[3]],
-      cdmat[ptnames[2], ptnames[3]]
-    )[1, ]
-
-
-    # subsequent points
-    positions <- lapply(ptnames[-(1:3)], function(x) {
-      pos3(
-        cdmat[ptnames[1], ptnames[2]],
-        cdmat[ptnames[1], x],
-        cdmat[ptnames[2], x]
-      )
-    })
-    names(positions) <- ptnames[-(1:3)]
-
-
-    eucdis <- lapply(positions, function(x) dist(rbind(x, coords[ptnames[3], ]))[c(2, 3)])
-
-    whichdist <- lapply(names(eucdis), function(x) which.min(abs(eucdis[[x]] - cdmat[ptnames[3], x])))
-    names(whichdist) <- names(eucdis)
-
-    coords[names(eucdis), ] <- do.call(
-      rbind,
-      lapply(names(eucdis), function(x) positions[[x]][whichdist[[x]], ])
-    )
-  }
-
-  if (ncone == "4") {
-    # first point
-    coords[ptnames[1], ] <- c(0, 0, 0)
-
-    # second point
-    coords[ptnames[2], ] <- c(cdmat[ptnames[1], ptnames[2]], 0, 0)
-
-    # third point
-    thirdpointxy <- pos3(
-      cdmat[ptnames[1], ptnames[2]],
-      cdmat[ptnames[1], ptnames[3]],
-      cdmat[ptnames[2], ptnames[3]]
-    )[1, ]
-
-    coords[ptnames[3], ] <- c(thirdpointxy, 0)
-
-    # fourth point
-    fourthpointxyz <- pos4(
-      cdmat[ptnames[1], ptnames[2]],
-      cdmat[ptnames[1], ptnames[4]],
-      cdmat[ptnames[2], ptnames[4]],
-      cdmat[ptnames[3], ptnames[4]]
-    )[1, ]
-
-    coords[ptnames[4], ] <- fourthpointxyz
-
-    # subsequent points
-    positions <- lapply(ptnames[-(1:4)], function(x) {
-      pos4(
-        cdmat[ptnames[1], ptnames[2]],
-        cdmat[ptnames[1], x],
-        cdmat[ptnames[2], x],
-        cdmat[ptnames[3], x]
-      )
-    })
-    names(positions) <- ptnames[-(1:4)]
-
-
-    eucdis <- lapply(positions, function(x) dist(rbind(x, coords[4, ]))[c(2, 3)])
-
-    whichdist <- lapply(names(eucdis), function(x) which.min(abs(eucdis[[x]] - cdmat[ptnames[4], x])))
-    names(whichdist) <- names(eucdis)
-
-    coords[names(eucdis), ] <- do.call(
-      rbind,
-      lapply(names(eucdis), function(x) positions[[x]][whichdist[[x]], ])
-    )
-  }
+  # QR alignment puts the anchors on the coordinate axes, with positive signs.
+  decomposition <- qr(t(delta))
+  rotation <- sweep(qr.Q(decomposition), 2, sign(diag(qr.R(decomposition))), "*")
+  coords <- coords %*% rotation
+  colnames(coords) <- c("x", "y", "z")[seq_len(ndim)]
 
   if ("dL" %in% names(colmat)) {
-    ldmat <- colmat[["dL"]]
-    coords <- cbind(coords, lum = 0)
-
-    # first point
-    coords[ptnames[1], "lum"] <- 0
-
-    # second point
-    coords[ptnames[2], "lum"] <- ldmat[ptnames[1], ptnames[2]]
-
-    # subsequent points
-    coords[c(ptnames[-(1:2)]), "lum"] <- do.call(rbind, lapply(ptnames[-(1:2)], function(x) {
-      pos2(
-        ldmat[ptnames[1], ptnames[2]],
-        ldmat[ptnames[1], x],
-        ldmat[ptnames[2], x]
-      )
-    }))
-    # invert if darkest point is positive
-
-
-    # center on achromatic point
-    coords[, "lum"] <- coords[, "lum"] - coords["jnd2xyzrrf.achro", "lum"]
-    # coords[,'lum'] <- coords[,'lum'] - coords[darker,'lum']
+    ldmat <- colmat$dL
+    lum <- ldmat[, 1]
+    lum[ldmat[, 2] >= ldmat[1, 2] + lum] <- -lum[ldmat[, 2] >= ldmat[1, 2] + lum]
+    coords <- cbind(coords, lum = lum - lum["jnd2xyzrrf.achro"])
   }
 
-  # Center variables
-  centroids <- colMeans(coords[grep("jnd2xyzrrf", rownames(coords), invert = TRUE, fixed = TRUE), , drop = FALSE])
+  centroids <- colMeans(coords[!isref, , drop = FALSE])
   if (center) {
     coords <- sweep(coords, 2, centroids, "-")
   }
 
-  jnd2xyzrrf.ctrd <- colMeans(coords[grep("jnd2xyzrrf", rownames(coords), invert = TRUE, fixed = TRUE), , drop = FALSE])
-
-  chromcoords <- as.data.frame(coords[grep("jnd2xyzrrf", rownames(coords), invert = TRUE, fixed = TRUE), , drop = FALSE])
-
+  chromcoords <- as.data.frame(coords[!isref, , drop = FALSE])
   refstosave <- as.data.frame(rbind(
-    coords[grep("jnd2xyzrrf", rownames(coords), fixed = TRUE), , drop = FALSE], jnd2xyzrrf.ctrd
+    coords[isref, , drop = FALSE],
+    jnd2xyzrrf.ctrd = colMeans(coords[!isref, , drop = FALSE])
   ))
 
   attr(chromcoords, "class") <- c("colspace", "jnd2xyz", "data.frame")
   attr(chromcoords, "resref") <- refstosave
 
   if (rotate) {
-      axis1 <- c(rep_len(1, as.numeric(ncone) - 2), 0)
-      axis2 <- c(0, 0, 1)
-      rotcenter <- match.arg(rotcenter)
-      rotarg <- list(
-        jnd2xyzres = chromcoords, center = rotcenter,
-        ref1 = ref1, ref2 = ref2, axis1 = axis1, axis2 = axis2
-      )
+    axis1 <- c(rep_len(1, ncone - 2), 0)
+    axis2 <- c(0, 0, 1)
+    rotcenter <- match.arg(rotcenter)
+    rotarg <- list(
+      jnd2xyzres = chromcoords, center = rotcenter,
+      ref1 = ref1, ref2 = ref2, axis1 = axis1, axis2 = axis2
+    )
 
-      chromcoords <- do.call(jndrot, rotarg)
-    }
+    chromcoords <- do.call(jndrot, rotarg)
+  }
 
   chromcoords
 }
