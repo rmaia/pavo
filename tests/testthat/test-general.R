@@ -79,3 +79,48 @@ test_that("simulate", {
   expect_identical(summary(spec_gauss1)$S6, 100) # recover sat
   expect_identical(summary(spec_gauss1)$B3, 100) # recover brightness
 })
+
+test_that("plotsmooth", {
+  data(sicalis)
+
+  recorded_titles <- function(expr) {
+    grDevices::pdf(NULL)
+    on.exit(grDevices::dev.off(), add = TRUE)
+    grDevices::dev.control("enable")
+    force(expr)
+    vals <- unlist(grDevices::recordPlot()[[1]])
+    as.character(vals[vals %in% names(sicalis)[-1]])
+  }
+
+  expect_setequal(
+    recorded_titles(plotsmooth(sicalis, select = 2:4, ask = FALSE)),
+    names(sicalis)[2:4]
+  )
+  expect_setequal(
+    recorded_titles(plotsmooth(sicalis, select = 1:3, ask = FALSE)),
+    names(sicalis)[2:3]
+  )
+  expect_identical(
+    recorded_titles(plotsmooth(sicalis, select = 3, ask = FALSE)),
+    names(sicalis)[3]
+  )
+  expect_setequal(
+    recorded_titles(plotsmooth(sicalis, select = c("ind1.C", "ind2.T"), ask = FALSE)),
+    c("ind1.C", "ind2.T")
+  )
+  expect_setequal(
+    recorded_titles(plotsmooth(sicalis, select = startsWith(colnames(sicalis), "ind2"), ask = FALSE)),
+    c("ind2.C", "ind2.T", "ind2.B")
+  )
+  expect_length(
+    recorded_titles(expect_null(plotsmooth(sicalis, select = FALSE, ask = FALSE))),
+    0L
+  )
+  expect_warning(
+    expect_identical(
+      recorded_titles(plotsmooth(sicalis, specnum = 1, ask = FALSE)),
+      names(sicalis)[2]
+    ),
+    "deprecated"
+  )
+})
