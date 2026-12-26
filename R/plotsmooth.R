@@ -4,11 +4,12 @@
 #' loess parameters are best for subsequently smoothing the data (e.g. via [procspec()]).
 #'
 #' @inheritParams aggplot
+#' @inheritParams plot.rspec
 #' @param minsmooth the minimum f value of the loess function to visualize (defaults to `0.05`).
 #' @param maxsmooth the maximum f value of the loess function to visualize (defaults to `0.20`).
 #' @param curves the number of curves to display on the same plot (defaults to `5`).
-#' @param specnum the number of spectral curves, from the data frame, to visualize (defaults to `ALL`).
 #' @param ask logical. if `TRUE`, asks for user input before changing plot pages
+#' @param specnum Deprecated. Use the `select` argument instead.
 #'
 #' @return Series of plot with curves processed with varying level of loess smoothing
 #'
@@ -24,23 +25,38 @@
 #' data(sicalis)
 #'
 #' # Visualise the spectral reflectance curves across a range of smoothing levels
-#' plotsmooth(sicalis, minsmooth = 0.05, maxsmooth = 0.1, curves = 7, specnum = 6)
+#' plotsmooth(sicalis, minsmooth = 0.05, maxsmooth = 0.1, curves = 7, select = 2:7)
 #'
 #' @author Pierre-Paul Bitton \email{bittonp@@uwindsor.ca}
 
 plotsmooth <- function(rspecdata, minsmooth = 0.05, maxsmooth = 0.20,
-                       curves = 5, specnum = "ALL", ask = TRUE) {
+                       curves = 5, select = NULL, ask = TRUE, specnum = NULL) {
   oldpar <- par(no.readonly = TRUE)
   on.exit(par(oldpar))
 
   curves <- curves + 1
 
   wl <- isolate_wl(rspecdata, keep = "wl")
-  rspecdata2 <- isolate_wl(rspecdata, keep = "spec")
 
-  # Remove spectra according to specnum
-  if (specnum != "ALL") {
-    rspecdata2 <- rspecdata2[, seq_len(specnum)]
+  # Select subset of spectra, if specified
+  if (is.null(select)) {
+    rspecdata2 <- isolate_wl(rspecdata, keep = "spec")
+  } else {
+    rspecdata2 <- isolate_wl(rspecdata[, select, drop = FALSE], keep = "spec")
+  }
+
+  if (!missing(specnum) && !is.null(specnum)) {
+    warning(
+      "The 'specnum' argument is deprecated; use 'select' instead.",
+      call. = FALSE
+    )
+    if (is.null(select) && !identical(specnum, "ALL")) {
+      rspecdata2 <- rspecdata2[, seq_len(specnum), drop = FALSE]
+    }
+  }
+
+  if (ncol(rspecdata2) == 0) {
+    return(invisible(NULL))
   }
 
   titlenames <- names(rspecdata2)

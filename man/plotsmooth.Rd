@@ -9,8 +9,9 @@ plotsmooth(
   minsmooth = 0.05,
   maxsmooth = 0.2,
   curves = 5,
-  specnum = "ALL",
-  ask = TRUE
+  select = NULL,
+  ask = TRUE,
+  specnum = NULL
 )
 }
 \arguments{
@@ -24,9 +25,12 @@ data in remaining columns.}
 
 \item{curves}{the number of curves to display on the same plot (defaults to \code{5}).}
 
-\item{specnum}{the number of spectral curves, from the data frame, to visualize (defaults to \code{ALL}).}
+\item{select}{specification of which spectra to plot. Can be a numeric vector
+or factor (e.g., \code{sex == "male"})}
 
 \item{ask}{logical. if \code{TRUE}, asks for user input before changing plot pages}
+
+\item{specnum}{Deprecated. Use the \code{select} argument instead.}
 }
 \value{
 Series of plot with curves processed with varying level of loess smoothing
@@ -40,7 +44,7 @@ loess parameters are best for subsequently smoothing the data (e.g. via \code{\l
 data(sicalis)
 
 # Visualise the spectral reflectance curves across a range of smoothing levels
-plotsmooth(sicalis, minsmooth = 0.05, maxsmooth = 0.1, curves = 7, specnum = 6)
+plotsmooth(sicalis, minsmooth = 0.05, maxsmooth = 0.1, curves = 7, select = 2:7)
 
 }
 \seealso{
